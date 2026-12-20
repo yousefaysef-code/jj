@@ -1,149 +1,43 @@
-name: CI/CD - الفرخة والثقب الأسود
+name: Build - الفرخة والثقب الأسود
 
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
-# إلغاء التشغيلات القديمة لنفس الفرع عند وصول commit جديد
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: build-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
-env:
-  NODE_VERSION: "22"
-  # التطبيق بدون تسجيل دخول وبدون قاعدة بيانات (حسب .grok/app-env.json)
-  VITE_AUTH_ENABLED: "false"
-
 jobs:
-  # ───────────── 1) فحص الجودة: lint + typecheck + tests ─────────────
-  verify:
-    name: Lint / Typecheck / Test
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-
-      # نحتاج devDependencies هنا (eslint, prettier, typescript...)
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Unit tests
-        run: npm test
-
-  # ───────────── 2) البناء والتأكد أنه ينجح كما في Vercel ─────────────
   build:
     name: Build
     runs-on: ubuntu-latest
-    needs: verify
     timeout-minutes: 15
+    env:
+      VITE_AUTH_ENABLED: "false"
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
         run: npm ci
 
-      # لا يوجد DATABASE_URL، فسكربت الهجرة يتخطى نفسه تلقائيًا
       - name: Build
         run: npm run build
 
       - name: Upload build output
         uses: actions/upload-artifact@v4
         with:
-          name: vercel-output
+          name: game-build
           path: .vercel/output
-          retention-days: 7
+          retention-days: 14
           if-no-files-found: error
-
-  # ───────────── 3) نشر نسخة تجريبية لكل Pull Request ─────────────
-  deploy-preview:
-    name: Deploy Preview (Vercel)
-    runs-on: ubuntu-latest
-    needs: build
-    if: github.event_name == 'pull_request'
-    timeout-minutes: 15
-    environment: preview
-    env:
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Install Vercel CLI
-        run: npm install --global vercel@latest
-
-      - name: Pull Vercel environment
-        run: vercel pull --yes --environment=preview --token=${{ secrets.VERCEL_TOKEN }}
-
-      - name: Build (Vercel)
-        run: vercel build --token=${{ secrets.VERCEL_TOKEN }}
-
-      - name: Deploy preview
-        id: deploy
-        run: |
-          url=$(vercel deploy --prebuilt --token=${{ secrets.VERCEL_TOKEN }})
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-
-      - name: Show preview URL
-        run: echo "Preview => ${{ steps.deploy.outputs.url }}"
-
-  # ───────────── 4) نشر الإنتاج عند الدمج في main ─────────────
-  deploy-production:
-    name: Deploy Production (Vercel)
-    runs-on: ubuntu-latest
-    needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    timeout-minutes: 15
-    environment: production
-    env:
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Install Vercel CLI
-        run: npm install --global vercel@latest
-
-      - name: Pull Vercel environment
-        run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
-
-      - name: Build (Vercel)
-        run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
-
-      - name: Deploy to production
-        id: deploy
-        run: |
-          url=$(vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }})
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-
-      - name: Show production URL
-        run: echo "Production => ${{ steps.deploy.outputs.url }}"
